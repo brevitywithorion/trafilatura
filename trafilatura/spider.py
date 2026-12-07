@@ -107,7 +107,7 @@ class CrawlParameters:
     def is_valid_link(self, link: str) -> bool:
         "Run checks: robots.txt rules, URL type, crawl breadth and blacklist."
         return (
-            (not self.rules or self.rules.can_fetch(USER_AGENT, link))
+            (not self.rules or can_fetch(self.rules, link, self.config))
             and self._is_within_reference(link)
             and not is_not_crawlable(link)
             and URL_BLACKLIST_REGEX.sub("", link) not in self.blacklist
@@ -150,7 +150,7 @@ def refresh_detection(
     if url2.rstrip("/") == homepage.rstrip("/"):
         LOGGER.info("refresh to the same page, skipping: %s", url2)
         return htmlstring, homepage
-    if is_disallowed_by_robots(rules, homepage, url2):
+    if is_disallowed_by_robots(rules, homepage, url2, config):
         LOGGER.info("refresh target disallowed by robots.txt: %s", url2)
         return htmlstring, homepage
     # wait like between two regular requests, then fetch the target
@@ -160,7 +160,7 @@ def refresh_detection(
     if not response or not response.data or response.status != 200:
         LOGGER.warning("failed redirect: %s", url2)
         return None, None
-    if is_disallowed_by_robots(rules, homepage, response.url):
+    if is_disallowed_by_robots(rules, homepage, response.url, config):
         LOGGER.info("refresh target redirected to a path disallowed by robots.txt: %s", response.url)
         return htmlstring, homepage
     LOGGER.info("successful redirect: %s", response.url)
@@ -179,7 +179,7 @@ def probe_alternative_homepage(
         return None, None, None
 
     if response.url != homepage:
-        if is_disallowed_by_robots(rules, homepage, response.url):
+        if is_disallowed_by_robots(rules, homepage, response.url, config):
             LOGGER.info("homepage redirected to a path disallowed by robots.txt: %s", response.url)
             return None, None, None
         LOGGER.info("followed homepage redirect: %s", response.url)
@@ -206,11 +206,23 @@ def is_same_site(base_url: str, new_base_url: str) -> bool:
     )
 
 
-def is_disallowed_by_robots(rules: RobotFileParser | None, reference: str, url: str) -> bool:
+def get_user_agents(config: ConfigParser = DEFAULT_CONFIG) -> list[str]:
+    "Return the user-agents a request can use: USER_AGENTS of the config, or else USER_AGENT."
+    if myagents := config.get("DEFAULT", "USER_AGENTS", fallback="").strip():
+        return myagents.splitlines()
+    return [USER_AGENT]
+
+
+def can_fetch(rules: RobotFileParser, url: str, config: ConfigParser = DEFAULT_CONFIG) -> bool:
+    "Check robots.txt for all user-agents of the config, as each request picks one at random."
+    return all(rules.can_fetch(agent, url) for agent in get_user_agents(config))
+
+
+def is_disallowed_by_robots(
+    rules: RobotFileParser | None, reference: str, url: str, config: ConfigParser = DEFAULT_CONFIG
+) -> bool:
     "Check robots.txt for a URL on the same site as the reference URL, as can_fetch() ignores the host."
-    return (
-        rules is not None and is_same_site(get_base_url(reference), get_base_url(url)) and not rules.can_fetch(USER_AGENT, url)
-    )
+    return rules is not None and is_same_site(get_base_url(reference), get_base_url(url)) and not can_fetch(rules, url, config)
 
 
 def parse_robots(robots_url: str, data: str) -> RobotFileParser | None:
@@ -306,7 +318,7 @@ def process_response(
     final_base = get_base_url(response.url)
     if not is_same_site(params.base, final_base):
         return
-    if is_disallowed_by_robots(params.rules, params.base, response.url):
+    if is_disallowed_by_robots(params.rules, params.base, response.url, params.config):
         LOGGER.info("redirected to a path disallowed by robots.txt: %s", response.url)
         return
     url = response.url if final_base == params.base else params.base
@@ -314,8 +326,12 @@ def process_response(
 
 
 def get_crawl_delay(params: CrawlParameters) -> float:
-    "Return the delay between requests set by robots.txt or the configuration."
-    return URL_STORE.get_crawl_delay(params.base, default=params.config.getfloat("DEFAULT", "SLEEP_TIME"))
+    "Return the longest delay set by robots.txt for the user-agents of the config, or else SLEEP_TIME."
+    default = params.config.getfloat("DEFAULT", "SLEEP_TIME")
+    if params.rules is None:
+        return default
+    delays = [d for d in (params.rules.crawl_delay(agent) for agent in get_user_agents(params.config)) if d is not None]
+    return float(max(delays)) if delays else default
 
 
 def init_crawl(
@@ -365,7 +381,7 @@ def crawl_page(
 ) -> CrawlParameters:
     """Examine a webpage, extract navigation links and links."""
     url = URL_STORE.get_url(params.base)
-    if not url or (params.rules and not params.rules.can_fetch(USER_AGENT, url)):
+    if not url or (params.rules and not can_fetch(params.rules, url, params.config)):
         params.update_metadata(URL_STORE)
         return params
 

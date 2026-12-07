@@ -14,6 +14,7 @@ import pytest
 from courlan import UrlStore
 
 from trafilatura import downloads, spider  # for global variables
+from trafilatura.settings import use_config
 from trafilatura.utils import LANGID_FLAG, Response
 
 logging.basicConfig(stream=sys.stdout, level=logging.DEBUG)
@@ -716,6 +717,50 @@ def test_www_redirect_keeps_rules_and_homepage():
     assert params.base == "https://www.twin-rules.org"
     assert spider.URL_STORE.get_crawl_delay(params.base) == 7
     assert homepage not in spider.URL_STORE.find_unvisited_urls(params.base)
+
+
+@pytest.mark.parametrize(
+    "robots, expected",
+    [
+        ("User-agent: mybot\nDisallow: /", False),
+        ("User-agent: trafilatura\nDisallow: /", True),
+        ("User-agent: *\nDisallow: /", False),
+    ],
+)
+def test_robots_custom_user_agents(robots, expected):
+    "robots.txt rules apply to the user-agents of the config."
+    config = use_config()
+    config["DEFAULT"]["USER_AGENTS"] = "mybot/1.0"
+    rules = spider.parse_robots("https://example.org/robots.txt", robots)
+    params = spider.CrawlParameters("https://example.org", rules=rules, config=config)
+    assert params.is_valid_link("https://example.org/page") is expected
+    assert spider.is_disallowed_by_robots(rules, params.base, "https://example.org/page", config) is not expected
+
+
+def test_robots_several_user_agents():
+    "A URL disallowed for one of the user-agents is skipped, as each request picks one at random."
+    config = use_config()
+    config["DEFAULT"]["USER_AGENTS"] = "otherbot/2.0\nmybot/1.0"
+    rules = spider.parse_robots("https://example.org/robots.txt", "User-agent: mybot\nDisallow: /private")
+    params = spider.CrawlParameters("https://example.org", rules=rules, config=config)
+    assert not params.is_valid_link("https://example.org/private/page")
+    assert params.is_valid_link("https://example.org/page")
+
+
+def test_crawl_delay_custom_user_agents():
+    "The longest Crawl-delay of the configured user-agents wins, SLEEP_TIME is the default."
+    config = use_config()
+    config["DEFAULT"]["SLEEP_TIME"] = "0.5"
+    robots = "User-agent: mybot\nCrawl-delay: 3\n\nUser-agent: *\nCrawl-delay: 1"
+    rules = spider.parse_robots("https://example.org/robots.txt", robots)
+    assert spider.get_crawl_delay(spider.CrawlParameters("https://example.org", rules=rules, config=config)) == 1
+    config["DEFAULT"]["USER_AGENTS"] = "mybot/1.0"
+    assert spider.get_crawl_delay(spider.CrawlParameters("https://example.org", rules=rules, config=config)) == 3
+    config["DEFAULT"]["USER_AGENTS"] = "otherbot/2.0\nmybot/1.0"
+    assert spider.get_crawl_delay(spider.CrawlParameters("https://example.org", rules=rules, config=config)) == 3
+    # no Crawl-delay for these user-agents
+    rules = spider.parse_robots("https://example.org/robots.txt", "User-agent: mybot\nDisallow: /private")
+    assert spider.get_crawl_delay(spider.CrawlParameters("https://example.org", rules=rules, config=config)) == 0.5
 
 
 def test_focused_crawler():

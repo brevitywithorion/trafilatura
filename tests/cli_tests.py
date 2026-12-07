@@ -1137,6 +1137,32 @@ def test_crawler_skips_domains_without_start_page():
     init_crawl.assert_not_called()
 
 
+@pytest.mark.parametrize("robots, expected", [("User-agent: *\nCrawl-delay: 2", 2.0), ("User-agent: *\nDisallow:", 0.0)])
+def test_crawler_uses_crawl_delay(robots, expected):
+    "The CLI crawler waits as long as robots.txt asks, else SLEEP_TIME."
+    args = cli.parse_args(["--crawl", "https://delay.example.org/"])
+    options = settings.args_to_extractor(args)
+    options.config["DEFAULT"]["SLEEP_TIME"] = "0"
+    rules = spider.parse_robots("https://delay.example.org/robots.txt", robots)
+    html = b'<html><body><a href="https://delay.example.org/p1">x</a></body></html>'
+    delays = []
+
+    def fake_buffer(url_store, sleep_time):
+        delays.append(sleep_time)
+        url_store.done = True
+        return [], url_store
+
+    with (
+        patch.object(spider, "get_rules", return_value=rules),
+        patch.object(spider, "fetch_response", return_value=Response(html, 200, "https://delay.example.org/")),
+        patch.object(spider, "sleep"),
+        patch.object(cli_utils, "load_download_buffer", fake_buffer),
+        redirect_stdout(io.StringIO()),
+    ):
+        cli_utils.cli_crawler(args, options=options)
+    assert delays == [expected]
+
+
 def test_cli_stdin_rejected(run):
     with patch("sys.stdin") as mock_stdin:
         mock_stdin.buffer.read.return_value = b"<p>x</p>"
