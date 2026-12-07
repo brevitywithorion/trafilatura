@@ -38,7 +38,16 @@ from .utils import (
     load_html,
     normalize_unicode,
 )
-from .xml import META_ATTRIBUTES, build_json_output, control_xml_output, delete_element, keeps_empty, xmltocsv, xmltotxt
+from .xml import (
+    META_ATTRIBUTES,
+    build_json_output,
+    control_xml_output,
+    delete_element,
+    keeps_empty,
+    md_reference_definitions,
+    xmltocsv,
+    xmltotxt,
+)
 from .xpaths import (
     RAW_TREE_PRUNE_XPATH,
     REMOVE_COMMENTS_AND_LISTS_XPATH,
@@ -114,9 +123,12 @@ def determine_returnstring(document: Document, options: Extractor) -> str:
                 if (value := getattr(document, attr))
             )
             header = f"---\n{fields}---\n"
-        returnstring = f"{header}{xmltotxt(document.body, options.formatting)}"
+        references: dict[str, int] | None = {} if options.links == "reference" else None
+        returnstring = f"{header}{xmltotxt(document.body, options.formatting, references)}"
         if document.commentsbody is not None:
             returnstring = f"{returnstring}\n{xmltotxt(document.commentsbody, options.formatting)}".strip()
+        if references:
+            returnstring = f"{returnstring}\n\n{md_reference_definitions(references)}"
     # normalize Unicode format (defaults to NFC)
     return normalize_unicode(returnstring)
 
@@ -295,7 +307,7 @@ def bare_extraction(
     include_tables: bool = True,
     include_images: bool = False,
     include_formatting: bool | None = None,
-    include_links: bool = False,
+    include_links: bool | str = False,
     deduplicate: bool | LRUCache = False,
     date_extraction_params: dict[str, Any] | None = None,
     with_metadata: bool = False,
@@ -326,7 +338,8 @@ def bare_extraction(
         include_images: Take images into account.
         include_formatting: Keep structural elements related to formatting
             (kept in XML, rendered as markdown for text formats; ignored for JSON).
-        include_links: Keep links along with their targets.
+        include_links: Keep links along with their targets. With "reference", markdown and txt
+            outputs write numbered reference links and list the targets at the end.
         deduplicate: Remove duplicate segments and documents.
             Accepts an LRUCache instance as dedicated, scoped cache.
         date_extraction_params: Provide extraction parameters to htmldate as dict().
@@ -524,7 +537,7 @@ def extract(
     include_tables: bool = True,
     include_images: bool = False,
     include_formatting: bool | None = None,
-    include_links: bool = False,
+    include_links: bool | str = False,
     deduplicate: bool | LRUCache = False,
     date_extraction_params: dict[str, Any] | None = None,
     with_metadata: bool = False,
@@ -557,7 +570,8 @@ def extract(
         include_images: Take images into account.
         include_formatting: Keep structural elements related to formatting
             (kept in XML, rendered as markdown for text formats; ignored for JSON).
-        include_links: Keep links along with their targets.
+        include_links: Keep links along with their targets. With "reference", markdown and txt
+            outputs write numbered reference links and list the targets at the end.
         deduplicate: Remove duplicate segments and documents.
             Accepts an LRUCache instance as dedicated, scoped cache.
         date_extraction_params: Provide extraction parameters to htmldate as dict().
@@ -598,7 +612,7 @@ def extract_with_metadata(
     include_tables: bool = True,
     include_images: bool = False,
     include_formatting: bool | None = None,
-    include_links: bool = False,
+    include_links: bool | str = False,
     deduplicate: bool | LRUCache = False,
     date_extraction_params: dict[str, Any] | None = None,
     url_blacklist: set[str] | None = None,
@@ -628,7 +642,8 @@ def extract_with_metadata(
         include_images: Take images into account.
         include_formatting: Keep structural elements related to formatting
             (kept in XML, rendered as markdown for text formats; ignored for JSON).
-        include_links: Keep links along with their targets.
+        include_links: Keep links along with their targets. With "reference", markdown and txt
+            outputs write numbered reference links and list the targets at the end.
         deduplicate: Remove duplicate segments and documents.
             Accepts an LRUCache instance as dedicated, scoped cache.
         date_extraction_params: Provide extraction parameters to htmldate as dict().
@@ -690,7 +705,7 @@ def _internal_extraction(
     include_tables: bool = True,
     include_images: bool = False,
     include_formatting: bool | None = None,
-    include_links: bool = False,
+    include_links: bool | str = False,
     deduplicate: bool | LRUCache = False,
     date_extraction_params: dict[str, Any] | None = None,
     with_metadata: bool = False,

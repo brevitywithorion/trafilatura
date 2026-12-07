@@ -74,7 +74,8 @@ Several elements can be included or discarded (see list of options below):
    ``--formatting``
       Keep structural elements related to formatting (``<b>``/``<strong>``, ``<i>``/``<emph>`` etc.)
    ``--links``
-      Keep link targets (in ``href="..."``), converting relative URLs to absolute where possible
+      Keep link targets (in ``href="..."``), converting relative URLs to absolute where possible.
+      ``--links reference`` writes numbered links like ``[text][1]`` in markdown and TXT and lists the targets once at the end
    ``--images``
       Keep track of images along with their targets (``<img>`` attributes: alt, src, title), also from lazy-loading attributes, ``srcset``, ``<picture>`` and ``<noscript>``
 

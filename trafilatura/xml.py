@@ -22,6 +22,8 @@ from .utils import INVALID_XML_CHARS, sanitize, sanitize_tree, text_chars_test
 
 LOGGER = logging.getLogger(__name__)
 PKG_VERSION = version("trafilatura")
+# internal attribute set on the copied tree in xmltotxt() for numbered reference links
+REFERENCE_NUMBER_ATTR = "_refnumber"
 
 # validation
 TEI_SCHEMA = str(Path(__file__).parent / "data" / "tei_corpus.dtd")
@@ -581,19 +583,32 @@ def _md_link(text: str, url: str | None, image: bool = False) -> str:
     pre-escaped and raw text (e.g. link text is linkified even when include_formatting is
     False, in which case the tree-wide pass never ran).
     """
-    esc = _UNESCAPED_BRACKET_RE.sub(lambda m: m[1] or f"\\{m[3]}", text)
+    esc = _escape_link_text(text)
     prefix = "!" if image else ""
     if url is None:
         return f"{prefix}[{esc}]"
+    return f"{prefix}[{esc}]({_md_destination(url)})"
+
+
+def _escape_link_text(text: str) -> str:
+    "Escape the brackets of link text that are not escaped yet."
+    return _UNESCAPED_BRACKET_RE.sub(lambda m: m[1] or f"\\{m[3]}", text)
+
+
+def _md_destination(url: str) -> str:
+    "CommonMark-safe link destination, in the <...> form if the URL has spaces or brackets."
     if any(c in url for c in " <>()"):
         # angle-bracket destination: backslash-escape \, < and > so a literal
         # bracket in the URL does not terminate the destination early (a bare '>'
         # silently truncated the target, a bare '<' voided the link entirely)
         inner = url.replace("\\", "\\\\").replace("<", "\\<").replace(">", "\\>")
-        safe = f"<{inner}>"
-    else:
-        safe = url
-    return f"{prefix}[{esc}]({safe})"
+        return f"<{inner}>"
+    return url
+
+
+def md_reference_definitions(references: dict[str, int]) -> str:
+    "List the targets of numbered reference links, one definition per line."
+    return "\n".join(f"[{number}]: {_md_destination(target)}" for target, number in references.items())
 
 
 def _consumes_inline_children(element: _Element) -> bool:
@@ -720,7 +735,14 @@ def replace_element_text(element: _Element, include_formatting: bool, in_cell: b
             target = element.get("target")
             if not target:
                 LOGGER.warning("missing link attribute: %s %s'", elem_text, element.attrib)
-            link_text = _md_link(stripped, target or None)
+            number = element.get(REFERENCE_NUMBER_ATTR)
+            if number:
+                link_text = f"[{_escape_link_text(stripped)}][{number}]"
+            elif element.get(REFERENCE_NUMBER_ATTR) is not None:
+                # reference mode without a target: "[text]" would point to the first reference
+                link_text = stripped
+            else:
+                link_text = _md_link(stripped, target or None)
             elem_text = elem_text.replace(stripped, link_text, 1)
         else:
             LOGGER.warning("empty link: %s %s", elem_text, element.attrib)
@@ -917,12 +939,14 @@ def _unescape_text(text: str) -> str:
     )
 
 
-def xmltotxt(xmloutput: _Element | None, include_formatting: bool) -> str:
+def xmltotxt(xmloutput: _Element | None, include_formatting: bool, references: dict[str, int] | None = None) -> str:
     """Convert to plain text format and optionally preserve formatting as markdown.
 
     Args:
         xmloutput: Internal XML tree of an extraction.
         include_formatting: Render headings and text formatting as Markdown.
+        references: Write links as numbered references "[text][n]" and add their
+            targets to this dict (target to number), a repeated target keeps its number.
     """
     if xmloutput is None:
         return ""
@@ -940,6 +964,14 @@ def xmltotxt(xmloutput: _Element | None, include_formatting: bool) -> str:
             for attribute in ("title", "alt"):
                 if value := element.get(attribute):
                     element.set(attribute, _unescape_text(value))
+
+    if references is not None:
+        for ref in xmloutput.iter("ref"):
+            if not "".join(ref.itertext()).strip():
+                continue  # empty links are not written
+            target = ref.get("target")
+            # an empty value marks a link without a target, rendered as plain text
+            ref.set(REFERENCE_NUMBER_ATTR, str(references.setdefault(target, len(references) + 1)) if target else "")
 
     if include_formatting:
         _escape_and_convert_math_tree(xmloutput)

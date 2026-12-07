@@ -381,6 +381,23 @@ def test_args_to_extractor_kwargs():
     assert options.tables is False
 
 
+@pytest.mark.parametrize("argv, expected", [([], False), (["--links"], True), (["--links", "reference"], "reference")])
+def test_links_reference_argument(argv, expected):
+    "--links takes an optional 'reference' value."
+    assert settings.args_to_extractor(cli.parse_args(argv)).links == expected
+
+
+def test_links_reference_output():
+    "--links reference writes numbered links in markdown."
+    text = "Some text for the article body. " * 10
+    html = (
+        f'<html><body><article><p>{text}</p><p>See <a href="https://a.org/x">one</a>.</p><p>{text}</p></article></body></html>'
+    )
+    result = cli.examine(html, cli.parse_args(["--markdown", "--links", "reference"]))
+    assert "See [one][1]." in result
+    assert result.endswith("[1]: https://a.org/x")
+
+
 PAGE = (
     "<html><body><article>"
     + "".join(f"<p>Paragraph {i} " + "word " * 40 + "</p>" for i in range(5))

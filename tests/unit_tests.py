@@ -1697,6 +1697,37 @@ def test_links():
     assert extract(mydoc, fast=True, config=ZERO_CONFIG, favor_precision=True) == ""
 
 
+REFERENCE_LINKS_BODY = (
+    '<p>See <a href="https://a.org/x">one</a>, <a href="https://b.org/y">two</a> '
+    'and <a href="https://a.org/x">one again</a>. Also <a>no target</a> and <a href="https://c.org/a b">spaced</a>.</p>'
+)
+REFERENCE_LINKS_TEXT = "Some text for the article body. " * 10
+
+
+@pytest.mark.parametrize("output_format", ["markdown", "txt"])
+def test_reference_links(output_format):
+    "include_links='reference' writes numbered links and lists their targets once at the end."
+    html = f"<html><body><article><p>{REFERENCE_LINKS_TEXT}</p>{REFERENCE_LINKS_BODY}<p>{REFERENCE_LINKS_TEXT}</p></article></body></html>"
+    result = extract(html, output_format=output_format, include_links="reference")
+    assert "See [one][1], [two][2] and [one again][1]. Also no target and [spaced][3]." in result
+    assert result.endswith("\n\n[1]: https://a.org/x\n[2]: https://b.org/y\n[3]: <https://c.org/a b>")
+    # inline links stay as they were
+    result = extract(html, output_format=output_format, include_links=True)
+    assert "See [one](https://a.org/x), [two](https://b.org/y) and [one again](https://a.org/x)." in result
+    assert "[spaced](<https://c.org/a b>)" in result
+    assert "[1]:" not in result
+    # no links in the page: no definitions
+    html = f"<html><body><article><p>{REFERENCE_LINKS_TEXT}</p><p>{REFERENCE_LINKS_TEXT}</p></article></body></html>"
+    assert "[1]" not in extract(html, output_format=output_format, include_links="reference")
+
+
+@pytest.mark.parametrize("value", ["inline", "", None])
+def test_reference_links_invalid_value(value):
+    "Only True, False and 'reference' are accepted for links."
+    with pytest.raises(ValueError, match="Cannot set links"):
+        core.Extractor(links=value)
+
+
 @pytest.mark.parametrize(
     "head,href,expected",
     [

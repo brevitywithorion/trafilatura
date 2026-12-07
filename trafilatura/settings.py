@@ -114,7 +114,7 @@ class Extractor:
         recall: bool = False,
         comments: bool = True,
         formatting: bool | None = None,
-        links: bool = False,
+        links: bool | str = False,
         images: bool = False,
         tables: bool = True,
         dedup: "bool | LRUCache" = False,
@@ -153,7 +153,9 @@ class Extractor:
         self.comments: bool = comments
         # markdown implies formatting by default, but an explicit formatting=False is honored
         self.formatting: bool = (self.format == "markdown") if formatting is None else formatting
-        self.links: bool = links
+        if links not in (True, False, "reference"):
+            raise ValueError('Cannot set links, must be True, False or "reference"')
+        self.links: bool | str = links
         self.images: bool = images
         self.tables: bool = tables
         self.dedup: bool | LRUCache = dedup
